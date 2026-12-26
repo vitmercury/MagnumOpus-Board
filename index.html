@@ -27,6 +27,11 @@ dialog{width:min(540px,95vw);max-height:92dvh;overflow:auto}
 .claimRow label{min-width:0;margin:0;font-size:13px}.claimRow input{width:100%;min-width:0;padding:10px 6px;font:14px monospace}
 .claimRow button,.addClaim{padding:8px 10px;color:#4944c7}
 @media(max-width:500px){dialog{padding:15px}.claimRow{grid-template-columns:1fr auto}.claimRow label{grid-column:1}.claimRow button{grid-area:1/2/3/3;align-self:center}}
+.conflict{background:#fff8f1;border:1px solid #d97732;border-left:4px solid #c24c14}
+.claimWarning{display:block;color:#8f320c;white-space:pre-line;overflow-wrap:anywhere;font-size:13px;font-weight:600;line-height:1.5;margin-top:10px}
+.claimWarning[hidden]{display:none}
+fieldset .claimWarning{background:#fff3e5;border-radius:8px;padding:12px}
+#summary.hasConflicts{color:#993808;font-weight:600}
 </style>
 <header><h1>Task board</h1><button id="login" disabled class="primary">Sign in with GitHub</button>
 <input hidden id="query" type="search" placeholder="Search tasks or owners" aria-label="Search">

@@ -85,6 +85,71 @@ let ownerFrom, claimSpec
 const claimRows=form.querySelector('.claimRows')
 const claimBox=form.querySelector('.claimBox')
 const addClaim=form.querySelector('.addClaim')
+// Intersect two glob patterns by walking pairs of positions. A star can
+// consume a token or advance without consuming. Globstar works on segments.
+function intersect(a,b,star,compatible){
+ const pending=[[0,0]], seen=new Set()
+ while(pending.length){
+  const [i,j]=pending.pop(), key=i+','+j
+  if(seen.has(key))continue
+  seen.add(key)
+  if(seen.size>20000)return true // conservatively warn on complex patterns
+  if(i===a.length&&j===b.length)return true
+  const x=a[i],y=b[j]
+  if(x===star)pending.push([i+1,j])
+  if(y===star)pending.push([i,j+1])
+  if(x===undefined||y===undefined)continue
+  if(x===star||y===star||compatible(x,y)){
+   pending.push([i+(x!==star),j+(y!==star)])
+  }
+ }
+ return false
+}
+function segmentsOverlap(a,b){
+ if(a===b)return true
+ if(/[\[\]{}]/.test(a+b))return true
+ return intersect([...a],[...b],'*',(x,y)=>x===y||x==='?'||y==='?')
+}
+function parseClaims(text){
+ const result=[]
+ for(const raw of (text||'').split('\n')){
+  const parts=raw.split('::').map(v=>v.trim())
+  if(parts.length!==2||!parts.every(Boolean))continue
+  const path=parts.join('/').split('/').filter(s=>s&&s!=='.')
+  if(path.length)result.push({raw,path})
+ }
+ return result
+}
+function activeClaims(){
+ if(!claimSpec)return []
+ return Object.entries(tasks).filter(([,t])=>stage(t.status)==='InProgress')
+  .map(([key,t])=>({key,t,claims:parseClaims(t[claimSpec.key])})).filter(x=>x.claims.length)
+}
+function overlaps(key,claims,active){
+ const hits=[]
+ for(const other of active){
+  if(other.key===key)continue
+  for(const mine of claims)for(const theirs of other.claims){
+   if(intersect(mine.path,theirs.path,'**',segmentsOverlap))
+    hits.push({other,mine:mine.raw,theirs:theirs.raw})
+  }
+ }
+ return hits
+}
+function describe({other,mine,theirs}){
+ return other.t.title+' · '+(other.t.owner?'@'+other.t.owner:'Unassigned')+' · '+other.key.slice(0,8)+'\n'+mine+' ↔ '+theirs
+}
+const warning=document.createElement('div')
+warning.setAttribute('role','status')
+warning.className='claimWarning'
+warning.hidden=true
+claimBox.append(warning)
+function previewConflicts(){
+ const hits=claimSpec&&form.elements.status.value==='InProgress'
+  ?overlaps(id,parseClaims(readClaims()),activeClaims()):[]
+ warning.hidden=!hits.length
+ warning.textContent=hits.length?'⚠ File claim conflict\n'+hits.map(describe).join('\n\n'):''
+}
 function claimRequired(){
  return claimSpec?.requiredIn?.includes(form.elements.status.value)
 }
@@ -113,6 +178,7 @@ function updateRequirements(){
    input.setCustomValidity(error)
   }
  }
+ previewConflicts()
 }
 function appendClaim(directory='',pattern=''){
  const row=document.createElement('div')
@@ -195,6 +261,13 @@ function render(){
  const rows=Object.entries(tasks).filter(([key,t])=>[key,...Object.values(t)].join(' ').toLowerCase().includes(query.value.toLowerCase()))
  summary.textContent=rows.length+' shown · '+rows.filter(([,t])=>stage(t.status)===states.at(-1)).length+' done · main · Saves commit directly'
  summary.textContent+=rosterNotice
+ const active=activeClaims(), conflicts=new Map()
+ for(const {key,claims} of active){
+  const hits=overlaps(key,claims,active)
+  if(hits.length)conflicts.set(key,hits)
+ }
+ summary.classList.toggle('hasConflicts',conflicts.size>0)
+ if(conflicts.size)summary.textContent+=' · ⚠ '+conflicts.size+' tasks with overlapping claims across board' 
  const lanes=[...new Set([...states,...rows.map(([,t])=>stage(t.status))])]
  lanes.forEach((state,i)=>{
   const lane=document.createElement('section'), title=document.createElement('h2')
@@ -211,6 +284,15 @@ function render(){
     const files=document.createElement('small')
     files.textContent=t[claimSpec.key].split('\n').join(' · ')
     card.append(files)
+   }
+   if(conflicts.has(key)){
+    const hits=conflicts.get(key), badge=document.createElement('small')
+    const names=[...new Set(hits.map(h=>h.other.t.title+' ('+h.other.key.slice(0,8)+')'))]
+    badge.className='claimWarning'
+    badge.textContent='⚠ File claim conflict with '+names.join(', ')
+    card.classList.add('conflict')
+    card.title=hits.map(describe).join('\n')
+    card.append(badge)
    }
    card.onclick=()=>edit(key);lane.append(card)
   }
