@@ -16,6 +16,11 @@ section button{width:100%;margin-bottom:10px;text-align:left;overflow-wrap:anywh
 .add{background:transparent;color:#576580;text-align:center;border:1px dashed #bfc8db}
 dialog{border:none;border-radius:16px;width:min(440px,94vw);color:inherit;padding:26px}dialog::backdrop{background:#10183366}
 label{display:grid;gap:5px;margin-bottom:16px}textarea{resize:vertical}#remove{color:#ae3243;margin-right:auto}
+main{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+section{min-width:0;min-height:145px;border-top:3px solid var(--dot)}
+section button{padding:13px}section button:hover{box-shadow:0 3px 8px #19244112}
+select{width:100%}#summary{font-size:14px;color:#576580}
+@media(max-width:1050px){main{grid-template-columns:1fr}section{min-height:0}section button{margin-bottom:5px}}
 </style>
 <header><h1>Task board</h1><button id="login" disabled class="primary">Sign in with GitHub</button>
 <input hidden id="query" type="search" placeholder="Search tasks or owners" aria-label="Search">
@@ -24,7 +29,7 @@ label{display:grid;gap:5px;margin-bottom:16px}textarea{resize:vertical}#remove{c
 <dialog><form><h2 id="heading"></h2>
 <label>Title<input name="title" required pattern=".*\S.*"></label>
 <label>Status<select name="status"></select></label>
-<label>Owner<input name="owner" placeholder="GitHub handle"></label>
+<label>Owner<select name="owner"><option value="">Unassigned</option></select></label>
 <label>Notes<textarea rows="5" name="notes"></textarea></label>
 <footer><button type="button" id="remove">Delete</button><button type="button" id="cancel">Cancel</button><button class="primary">Save</button></footer>
 </form></dialog>

@@ -47,6 +47,16 @@ async function load(){
    }
   }
   await Promise.all(Array.from({length:4},readNext))
+  rosterNotice=''
+  try{
+   users=await call('users')
+   legacy=false
+  }catch(e){
+   legacy=e.message==='Invalid ID'
+   users=[...new Set(Object.values(next).map(t=>t.owner).filter(Boolean))]
+   rosterNotice=legacy?' · Worker update needed for Integration and full owner list':' · Collaborators unavailable. Showing existing owners.'
+  }
+  form.elements.status.querySelector('[value="Integration"]').disabled=legacy
   tasks=next;revisions=versions
   login.hidden=true;tools.hidden=false;query.hidden=false;render()
  }catch(e){summary.textContent=e.message}
@@ -57,17 +67,30 @@ $('#logout').onclick=()=>location.reload()
 $('#new').onclick=()=>edit()
 $('#cancel').onclick=()=>modal.close()
 const modal=document.querySelector('dialog'), form=document.querySelector('form'), main=document.querySelector('main')
-const states=['Backlog','Ready','In progress','Done']
+const states=['Todo','Queue','InProgress','Integration','Done']
+let users=[], rosterNotice='', legacy=false
+const aliases={Backlog:'Todo',Ready:'Queue','In progress':'InProgress'}
+const stage=s=>aliases[s]||s
+function populateOwners(current){
+ const field=form.elements.owner
+ field.replaceChildren(new Option('Unassigned',''))
+ const names=new Set(users)
+ if(current) names.add(current)
+ for(const name of [...names].sort((a,b)=>a.localeCompare(b))){
+  field.add(new Option('@'+name+(users.includes(name)?'':' (current)'),name))
+ }
+}
 states.forEach(s=>form.elements.status.add(new Option(s,s)))
 let tasks={}, id, before, revision
 function render(){
  main.replaceChildren()
  const rows=Object.entries(tasks).filter(([key,t])=>[key,...Object.values(t)].join(' ').toLowerCase().includes(query.value.toLowerCase()))
  summary.textContent=rows.length+' shown · '+rows.filter(([,t])=>t.status==='Done').length+' done · main · Saves commit directly'
+ summary.textContent+=rosterNotice
  states.forEach((state,i)=>{
   const lane=document.createElement('section'), title=document.createElement('h2')
-  lane.style.setProperty('--dot',['#8795ad','#547fe7','#ec9828','#13a881'][i])
-  const cards=rows.filter(([,t])=>t.status===state)
+  lane.style.setProperty('--dot',['#8795ad','#547fe7','#ec9828','#9257cb','#13a881'][i])
+  const cards=rows.filter(([,t])=>stage(t.status)===state)
   title.textContent=state+' · '+cards.length
   lane.append(title)
   for(const [key,t] of cards){
@@ -78,14 +101,16 @@ function render(){
   }
   const add=document.createElement('button')
   add.className='add';add.textContent='＋ Add task';add.onclick=()=>edit(null,state)
+  add.disabled=legacy&&state==='Integration'
   lane.append(add);main.append(lane)
  })
 }
-function edit(key,state='Backlog'){
+function edit(key,state='Todo'){
  id=key||crypto.randomUUID().replaceAll('-','')
  revision=revisions[id];before=tasks[id]||null
  form.reset()
- for(const [field,value] of Object.entries(before||{status:state})) form.elements[field].value=value
+ populateOwners(before?.owner)
+ for(const [field,value] of Object.entries(before||{status:state})) form.elements[field].value=field==='status'?stage(value):value
  heading.textContent=before?'Edit · '+id.slice(0,8):'New task'
  remove.hidden=!before
  modal.showModal()
@@ -94,6 +119,10 @@ async function save(after){
  const buttons=form.querySelectorAll('button')
  buttons.forEach(b=>b.disabled=true)
  try{
+  if(legacy&&after){
+   if(after.status==='Integration') throw Error('Update the Worker to use Integration.')
+   after.status={Todo:'Backlog',Queue:'Ready',InProgress:'In progress'}[after.status]||after.status
+  }
   await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after})
   modal.close();query.value='';await load()
  }catch(e){alert(e.message)}finally{buttons.forEach(b=>b.disabled=false)}
