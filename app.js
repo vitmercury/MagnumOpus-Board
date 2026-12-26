@@ -38,6 +38,12 @@ async function load(){
  $('#reload').disabled=true
  summary.textContent='Loading…'
  try{
+  let settings
+  try{settings=await call('schema')}
+  catch(e){
+   if(!['Invalid ID','Invalid action'].includes(e.message))throw e
+   settings={schema:{stages:states,aliases,fields:[]}}
+  }
   const cards=await call('list'), next={}, versions={}
   async function readNext(){
    while(cards.length){
@@ -56,7 +62,8 @@ async function load(){
    users=[...new Set(Object.values(next).map(t=>t.owner).filter(Boolean))]
    rosterNotice=legacy?' · Worker update needed for Integration and full owner list':' · Collaborators unavailable. Showing existing owners.'
   }
-  form.elements.status.querySelector('[value="Integration"]').disabled=legacy
+  configure(settings.schema,settings.sha)
+  if(legacy)form.elements.status.querySelector('[value="Integration"]').disabled=true
   tasks=next;revisions=versions
   login.hidden=true;tools.hidden=false;query.hidden=false;render()
  }catch(e){summary.textContent=e.message}
@@ -67,10 +74,50 @@ $('#logout').onclick=()=>location.reload()
 $('#new').onclick=()=>edit()
 $('#cancel').onclick=()=>modal.close()
 const modal=document.querySelector('dialog'), form=document.querySelector('form'), main=document.querySelector('main')
-const states=['Todo','Queue','InProgress','Integration','Done']
+let states=['Todo','Queue','InProgress','Integration','Done']
 let users=[], rosterNotice='', legacy=false
-const aliases={Backlog:'Todo',Ready:'Queue','In progress':'InProgress'}
-const stage=s=>aliases[s]||s
+let aliases={Backlog:'Todo',Ready:'Queue','In progress':'InProgress'}
+let fields=[], schemaSha
+const stage=s=>Object.hasOwn(aliases,s)?aliases[s]:s
+const extra=document.createElement('div')
+form.querySelector('footer').before(extra)
+function configure(schema,sha){
+ const {stages,aliases:map,fields:spec}=schema
+ if(!Array.isArray(stages)||!stages.length||!stages.every(v=>typeof v==='string'&&v.trim())||
+    new Set(stages).size!==stages.length||!map||Object.entries(map).some(([k,v])=>stages.includes(k)||!stages.includes(v))||
+    !Array.isArray(spec))throw Error('Check board.json workflow')
+ const reserved=new Set(['title','notes','status','owner','prototype','constructor'])
+ const controls=[]
+ for(const f of spec){
+  if(!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(f.key)||reserved.has(f.key)||!f.label||
+     (f.options&&(!Array.isArray(f.options)||!f.options.length||!f.options.every(v=>typeof v==='string'&&v))))throw Error('Check board.json fields')
+  reserved.add(f.key)
+  const label=document.createElement('label')
+  label.textContent=f.label
+  const el=document.createElement(f.options?'select':f.multiline?'textarea':'input')
+  el.name='extra_'+f.key
+  el.required=!!f.required
+  if(f.options){
+   el.add(new Option('—',''))
+   for(const v of f.options) el.add(new Option(v,v))
+  }
+  label.append(el); controls.push(label)
+ }
+ fields=spec; states=stages; aliases=map; schemaSha=sha
+ extra.replaceChildren(...controls)
+ form.elements.status.replaceChildren(...states.map(v=>new Option(v,v)))
+ main.style.setProperty('--lanes',states.length)
+}
+function values(){
+ const result={...before}
+ for(const [key,value] of new FormData(form)){
+  if(key.startsWith('extra_')){
+   const field=key.slice(6)
+   if(value||Object.hasOwn(result,field))result[field]=value
+  }else result[key]=value
+ }
+ return result
+}
 function populateOwners(current){
  const field=form.elements.owner
  field.replaceChildren(new Option('Unassigned',''))
@@ -80,16 +127,17 @@ function populateOwners(current){
   field.add(new Option('@'+name+(users.includes(name)?'':' (current)'),name))
  }
 }
-states.forEach(s=>form.elements.status.add(new Option(s,s)))
+
 let tasks={}, id, before, revision
 function render(){
  main.replaceChildren()
  const rows=Object.entries(tasks).filter(([key,t])=>[key,...Object.values(t)].join(' ').toLowerCase().includes(query.value.toLowerCase()))
- summary.textContent=rows.length+' shown · '+rows.filter(([,t])=>t.status==='Done').length+' done · main · Saves commit directly'
+ summary.textContent=rows.length+' shown · '+rows.filter(([,t])=>stage(t.status)===states.at(-1)).length+' done · main · Saves commit directly'
  summary.textContent+=rosterNotice
- states.forEach((state,i)=>{
+ const lanes=[...new Set([...states,...rows.map(([,t])=>stage(t.status))])]
+ lanes.forEach((state,i)=>{
   const lane=document.createElement('section'), title=document.createElement('h2')
-  lane.style.setProperty('--dot',['#8795ad','#547fe7','#ec9828','#9257cb','#13a881'][i])
+  lane.style.setProperty('--dot',['#8795ad','#547fe7','#ec9828','#9257cb','#13a881'][i%5])
   const cards=rows.filter(([,t])=>stage(t.status)===state)
   title.textContent=state+' · '+cards.length
   lane.append(title)
@@ -102,15 +150,25 @@ function render(){
   const add=document.createElement('button')
   add.className='add';add.textContent='＋ Add task';add.onclick=()=>edit(null,state)
   add.disabled=legacy&&state==='Integration'
-  lane.append(add);main.append(lane)
+  if(states.includes(state)) lane.append(add)
+  main.append(lane)
  })
 }
-function edit(key,state='Todo'){
+function edit(key,state=states[0]){
  id=key||crypto.randomUUID().replaceAll('-','')
  revision=revisions[id];before=tasks[id]||null
  form.reset()
  populateOwners(before?.owner)
- for(const [field,value] of Object.entries(before||{status:state})) form.elements[field].value=field==='status'?stage(value):value
+ for(const key of ['title','owner','notes'])form.elements[key].value=before?.[key]||''
+ form.elements.status.required=true
+ form.elements.status.value=stage(before?.status||state)
+ for(const f of fields){
+  const control=form.elements['extra_'+f.key]
+  const value=before?.[f.key]||''
+  control.value=value
+  if(value&&control.value!==value)control.required=true
+  else control.required=!!f.required
+ }
  heading.textContent=before?'Edit · '+id.slice(0,8):'New task'
  remove.hidden=!before
  modal.showModal()
@@ -123,11 +181,11 @@ async function save(after){
    if(after.status==='Integration') throw Error('Update the Worker to use Integration.')
    after.status={Todo:'Backlog',Queue:'Ready',InProgress:'In progress'}[after.status]||after.status
   }
-  await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after})
+  await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after,schemaSha})
   modal.close();query.value='';await load()
  }catch(e){alert(e.message)}finally{buttons.forEach(b=>b.disabled=false)}
 }
-form.onsubmit=e=>{e.preventDefault();save(Object.fromEntries(new FormData(form)))}
+form.onsubmit=e=>{e.preventDefault();save(values())}
 remove.onclick=()=>{if(confirm('Delete this task from main?'))save(null)}
 query.oninput=render
 async function boot(){

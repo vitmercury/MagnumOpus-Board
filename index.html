@@ -16,7 +16,7 @@ section button{width:100%;margin-bottom:10px;text-align:left;overflow-wrap:anywh
 .add{background:transparent;color:#576580;text-align:center;border:1px dashed #bfc8db}
 dialog{border:none;border-radius:16px;width:min(440px,94vw);color:inherit;padding:26px}dialog::backdrop{background:#10183366}
 label{display:grid;gap:5px;margin-bottom:16px}textarea{resize:vertical}#remove{color:#ae3243;margin-right:auto}
-main{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+main{grid-template-columns:repeat(var(--lanes,5),minmax(175px,1fr));overflow-x:auto;gap:12px}
 section{min-width:0;min-height:145px;border-top:3px solid var(--dot)}
 section button{padding:13px}section button:hover{box-shadow:0 3px 8px #19244112}
 select{width:100%}#summary{font-size:14px;color:#576580}
