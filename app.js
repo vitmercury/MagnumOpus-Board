@@ -81,6 +81,59 @@ let fields=[], schemaSha
 const stage=s=>Object.hasOwn(aliases,s)?aliases[s]:s
 const extra=document.createElement('div')
 form.querySelector('footer').before(extra)
+let ownerFrom, claimSpec
+const claimRows=form.querySelector('.claimRows')
+const claimBox=form.querySelector('.claimBox')
+const addClaim=form.querySelector('.addClaim')
+function claimRequired(){
+ return claimSpec?.requiredIn?.includes(form.elements.status.value)
+}
+function updateRequirements(){
+ const {owner,status}=form.elements
+ const required=!!ownerFrom && states.indexOf(status.value)>=states.indexOf(ownerFrom)
+ owner.required=required
+ owner.options[0].disabled=required
+ owner.options[0].textContent=required?'Choose a person…':'Unassigned'
+ const unknown=owner.value && !users.includes(owner.value)
+ owner.setCustomValidity(required && unknown?'Select a current collaborator.':'')
+ claimBox.hidden=!claimSpec
+ claimBox.querySelector('legend').textContent=claimRequired()?'File claims · required':'File claims'
+ if(claimRequired()&&!claimRows.children.length)appendClaim()
+ for(const row of claimRows.children){
+  const [dir,mask]=row.querySelectorAll('input')
+  const needed=claimRequired()||!!(dir.value.trim()||mask.value.trim())
+  dir.required=mask.required=needed
+  for(const input of [dir,mask]){
+   const value=input.value.trim()
+   let error=''
+   if(needed&&!value)error='Complete both parts of the claim.'
+   else if(value&&(/^(?:\/|[A-Za-z]:)|\\|::|(?:^|\/)\.\.(?:\/|$)/.test(value)))
+    error='Use a relative path with forward slashes and no parent traversal.'
+   else if(input===dir&&/[*?\[\]]/.test(value))error='Put wildcard patterns in the file mask.'
+   input.setCustomValidity(error)
+  }
+ }
+}
+function appendClaim(directory='',pattern=''){
+ const row=document.createElement('div')
+ row.className='claimRow'
+ for(const [name,value,hint] of [['Directory',directory,'src/ui'],['File mask',pattern,'**/*.ts']]){
+  const label=document.createElement('label'),input=document.createElement('input')
+  label.textContent=name; input.value=value; input.placeholder=hint
+  input.oninput=updateRequirements
+  label.append(input);row.append(label)
+ }
+ const del=document.createElement('button')
+ del.type='button'; del.textContent='×'; del.setAttribute('aria-label','Remove claim')
+ del.onclick=()=>{row.remove();updateRequirements()}
+ row.append(del);claimRows.append(row)
+}
+function readClaims(){
+ return [...claimRows.children].map(row=>[...row.querySelectorAll('input')].map(i=>i.value.trim()))
+  .filter(pair=>pair.some(Boolean)).map(pair=>pair.join(' :: ')).join('\n')
+}
+addClaim.onclick=()=>{appendClaim();updateRequirements();claimRows.lastElementChild.querySelector('input').focus()}
+form.elements.status.onchange=form.elements.owner.onchange=updateRequirements
 function configure(schema,sha){
  const {stages,aliases:map,fields:spec}=schema
  if(!Array.isArray(stages)||!stages.length||!stages.every(v=>typeof v==='string'&&v.trim())||
@@ -92,6 +145,7 @@ function configure(schema,sha){
   if(!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(f.key)||reserved.has(f.key)||!f.label||
      (f.options&&(!Array.isArray(f.options)||!f.options.length||!f.options.every(v=>typeof v==='string'&&v))))throw Error('Check board.json fields')
   reserved.add(f.key)
+  if(f.type==="claims")continue
   const label=document.createElement('label')
   label.textContent=f.label
   const el=document.createElement(f.options?'select':f.multiline?'textarea':'input')
@@ -103,7 +157,9 @@ function configure(schema,sha){
   }
   label.append(el); controls.push(label)
  }
- fields=spec; states=stages; aliases=map; schemaSha=sha
+ ownerFrom=schema.ownerRequiredFrom
+ claimSpec=spec.find(f=>f.type==='claims')
+ fields=spec.filter(f=>f.type!=='claims'); states=stages; aliases=map; schemaSha=sha
  extra.replaceChildren(...controls)
  form.elements.status.replaceChildren(...states.map(v=>new Option(v,v)))
  main.style.setProperty('--lanes',states.length)
@@ -115,6 +171,11 @@ function values(){
    const field=key.slice(6)
    if(value||Object.hasOwn(result,field))result[field]=value
   }else result[key]=value
+ }
+ if(claimSpec){
+  const text=readClaims()
+  if(text)result[claimSpec.key]=text
+  else delete result[claimSpec.key]
  }
  return result
 }
@@ -145,7 +206,13 @@ function render(){
    const card=document.createElement('button'), owner=document.createElement('small')
    card.textContent=t.title
    owner.textContent=(t.owner||'Unassigned')+' · '+key.slice(0,8)
-   card.append(owner);card.onclick=()=>edit(key);lane.append(card)
+   card.append(owner)
+   if(claimSpec&&t[claimSpec.key]){
+    const files=document.createElement('small')
+    files.textContent=t[claimSpec.key].split('\n').join(' · ')
+    card.append(files)
+   }
+   card.onclick=()=>edit(key);lane.append(card)
   }
   const add=document.createElement('button')
   add.className='add';add.textContent='＋ Add task';add.onclick=()=>edit(null,state)
@@ -169,6 +236,14 @@ function edit(key,state=states[0]){
   if(value&&control.value!==value)control.required=true
   else control.required=!!f.required
  }
+ claimRows.replaceChildren()
+ if(claimSpec && before?.[claimSpec.key]){
+  for(const line of before[claimSpec.key].split('\n')){
+   const pos=line.indexOf('::')
+   appendClaim(pos<0?line:line.slice(0,pos).trim(),pos<0?'':line.slice(pos+2).trim())
+  }
+ }
+ updateRequirements()
  heading.textContent=before?'Edit · '+id.slice(0,8):'New task'
  remove.hidden=!before
  modal.showModal()
@@ -185,7 +260,7 @@ async function save(after){
   modal.close();query.value='';await load()
  }catch(e){alert(e.message)}finally{buttons.forEach(b=>b.disabled=false)}
 }
-form.onsubmit=e=>{e.preventDefault();save(values())}
+form.onsubmit=e=>{e.preventDefault();updateRequirements();if(form.reportValidity())save(values())}
 remove.onclick=()=>{if(confirm('Delete this task from main?'))save(null)}
 query.oninput=render
 async function boot(){
