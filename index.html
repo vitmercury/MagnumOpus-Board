@@ -2,7 +2,7 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasks · Board</title>
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://*.workers.dev; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://mo-board-api.vitmerc.workers.dev; base-uri 'none'; form-action 'none'">
 <style>[hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:5vw;background:#f6f7fa;color:#192441;font:15px system-ui}
 header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{letter-spacing:-1.6px;margin-right:auto}
@@ -17,7 +17,7 @@ section button{width:100%;margin-bottom:10px;text-align:left;overflow-wrap:anywh
 dialog{border:none;border-radius:16px;width:min(440px,94vw);color:inherit;padding:26px}dialog::backdrop{background:#10183366}
 label{display:grid;gap:5px;margin-bottom:16px}textarea{resize:vertical}#remove{color:#ae3243;margin-right:auto}
 </style>
-<header><h1>Task board</h1><button id="login" class="primary">Sign in with GitHub</button>
+<header><h1>Task board</h1><button id="login" disabled class="primary">Sign in with GitHub</button>
 <input hidden id="query" type="search" placeholder="Search tasks or owners" aria-label="Search">
 <div hidden id="tools"><button id="reload">Reload</button> <button id="new" class="primary">＋ New task</button> <button id="logout">Sign out</button></div></header>
 <div id="summary" role="status">Sign in to access your private board.</div><main></main>

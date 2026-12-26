@@ -101,5 +101,14 @@ async function save(after){
 form.onsubmit=e=>{e.preventDefault();save(Object.fromEntries(new FormData(form)))}
 remove.onclick=()=>{if(confirm('Delete this task from main?'))save(null)}
 query.oninput=render
-if(endpoint) start()
-else {login.disabled=true;summary.textContent="Sign-in is awaiting server configuration."}
+async function boot(){
+ try {
+  const client=await call('config')
+  if(typeof client!=='string'||!client.trim()) throw Error()
+  login.disabled=false
+  await start()
+ }catch{
+  summary.textContent='Sign-in service unavailable. Reload after setup.'
+ }
+}
+boot()
