@@ -1,0 +1,105 @@
+const $=s=>document.querySelector(s)
+const summary=$('#summary'), query=$('#query'), remove=$('#remove'), heading=$('#heading')
+const login=$('#login'), tools=$('#tools')
+let session='', revisions={}
+async function call(action,params={}){
+ const response=await fetch(endpoint,{method:'POST',credentials:'omit',
+  headers:{'Content-Type':'application/json',Authorization:'Bearer '+session},
+  body:JSON.stringify({action,...params})})
+ const result=await response.json()
+ if(!response.ok) throw Error(result)
+ return result
+}
+function random(bytes=crypto.getRandomValues(new Uint8Array(32))){
+ return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
+}
+login.onclick=async()=>{
+ try{
+  const client_id=await call('config'), state=random(), verifier=random()
+  const code_challenge=random(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))
+  sessionStorage.setItem('board.login',JSON.stringify({state,verifier}))
+  location.assign('https://github.com/login/oauth/authorize?'+new URLSearchParams({
+   client_id,state,code_challenge,code_challenge_method:'S256',redirect_uri:location.origin+location.pathname}))
+ }catch(e){summary.textContent=e.message}
+}
+async function start(){
+ const params=new URLSearchParams(location.search)
+ history.replaceState(null,'',location.pathname)
+ if(!params.has('code')) return
+ try{
+  const pending=JSON.parse(sessionStorage.getItem('board.login'))
+  sessionStorage.removeItem('board.login')
+  if(!pending||pending.state!==params.get('state')) throw Error('Login expired. Try again.')
+  session=await call('login',{code:params.get('code'),verifier:pending.verifier})
+  await load()
+ }catch(e){summary.textContent=e.message}
+}
+async function load(){
+ $('#reload').disabled=true
+ summary.textContent='Loading…'
+ try{
+  const cards=await call('list'), next={}, versions={}
+  async function readNext(){
+   while(cards.length){
+    const {id:key,sha}=cards.pop()
+    const item=revisions[key]===sha?{task:tasks[key],sha}:await call('read',{id:key})
+    next[key]=item.task;versions[key]=item.sha
+   }
+  }
+  await Promise.all(Array.from({length:4},readNext))
+  tasks=next;revisions=versions
+  login.hidden=true;tools.hidden=false;query.hidden=false;render()
+ }catch(e){summary.textContent=e.message}
+ finally{$('#reload').disabled=false}
+}
+$('#reload').onclick=load
+$('#logout').onclick=()=>location.reload()
+$('#new').onclick=()=>edit()
+$('#cancel').onclick=()=>modal.close()
+const modal=document.querySelector('dialog'), form=document.querySelector('form'), main=document.querySelector('main')
+const states=['Backlog','Ready','In progress','Done']
+states.forEach(s=>form.elements.status.add(new Option(s,s)))
+let tasks={}, id, before, revision
+function render(){
+ main.replaceChildren()
+ const rows=Object.entries(tasks).filter(([key,t])=>[key,...Object.values(t)].join(' ').toLowerCase().includes(query.value.toLowerCase()))
+ summary.textContent=rows.length+' shown · '+rows.filter(([,t])=>t.status==='Done').length+' done · main · Saves commit directly'
+ states.forEach((state,i)=>{
+  const lane=document.createElement('section'), title=document.createElement('h2')
+  lane.style.setProperty('--dot',['#8795ad','#547fe7','#ec9828','#13a881'][i])
+  const cards=rows.filter(([,t])=>t.status===state)
+  title.textContent=state+' · '+cards.length
+  lane.append(title)
+  for(const [key,t] of cards){
+   const card=document.createElement('button'), owner=document.createElement('small')
+   card.textContent=t.title
+   owner.textContent=(t.owner||'Unassigned')+' · '+key.slice(0,8)
+   card.append(owner);card.onclick=()=>edit(key);lane.append(card)
+  }
+  const add=document.createElement('button')
+  add.className='add';add.textContent='＋ Add task';add.onclick=()=>edit(null,state)
+  lane.append(add);main.append(lane)
+ })
+}
+function edit(key,state='Backlog'){
+ id=key||crypto.randomUUID().replaceAll('-','')
+ revision=revisions[id];before=tasks[id]||null
+ form.reset()
+ for(const [field,value] of Object.entries(before||{status:state})) form.elements[field].value=value
+ heading.textContent=before?'Edit · '+id.slice(0,8):'New task'
+ remove.hidden=!before
+ modal.showModal()
+}
+async function save(after){
+ const buttons=form.querySelectorAll('button')
+ buttons.forEach(b=>b.disabled=true)
+ try{
+  await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after})
+  modal.close();query.value='';await load()
+ }catch(e){alert(e.message)}finally{buttons.forEach(b=>b.disabled=false)}
+}
+form.onsubmit=e=>{e.preventDefault();save(Object.fromEntries(new FormData(form)))}
+remove.onclick=()=>{if(confirm('Delete this task from main?'))save(null)}
+query.oninput=render
+if(endpoint) start()
+else {login.disabled=true;summary.textContent="Sign-in is awaiting server configuration."}
