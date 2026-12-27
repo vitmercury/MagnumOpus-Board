@@ -256,7 +256,32 @@ function populateOwners(current){
 }
 
 let tasks={}, id, before, revision
+let dragged=null
+function clearDrag(){
+ dragged=null
+ main.querySelector('.dragging')?.classList.remove('dragging')
+ main.querySelector('.dropTarget')?.classList.remove('dropTarget')
+}
+function enableDrop(lane,state){
+ lane.ondragover=e=>{
+  if(!dragged||dragged.state===state)return
+  e.preventDefault()
+  e.dataTransfer.dropEffect='move'
+  lane.classList.add('dropTarget')
+ }
+ lane.ondragleave=e=>{
+  if(!lane.contains(e.relatedTarget))lane.classList.remove('dropTarget')
+ }
+ lane.ondrop=e=>{
+  if(!dragged)return
+  e.preventDefault()
+  const {key,state:from}=dragged
+  clearDrag()
+  if(from!==state)edit(key,state,true)
+ }
+}
 function render(){
+ clearDrag()
  main.replaceChildren()
  const rows=Object.entries(tasks).filter(([key,t])=>[key,...Object.values(t)].join(' ').toLowerCase().includes(query.value.toLowerCase()))
  summary.textContent=rows.length+' shown · '+rows.filter(([,t])=>stage(t.status)===states.at(-1)).length+' done · main · Saves commit directly'
@@ -275,16 +300,26 @@ function render(){
   const cards=rows.filter(([,t])=>stage(t.status)===state)
   title.textContent=state+' · '+cards.length
   lane.append(title)
+  if(states.includes(state)&&!(legacy&&state==='Integration'))enableDrop(lane,state)
   for(const [key,t] of cards){
    const card=document.createElement('button'), owner=document.createElement('small')
    card.textContent=t.title
    owner.textContent=(t.owner||'Unassigned')+' · '+key.slice(0,8)
    card.append(owner)
-   if(claimSpec&&t[claimSpec.key]){
-    const files=document.createElement('small')
-    files.textContent=t[claimSpec.key].split('\n').join(' · ')
-    card.append(files)
+   if(t.notes?.trim()){
+    const notes=document.createElement('small')
+    notes.className='cardNotes'
+    notes.textContent=t.notes.trim()
+    card.append(notes)
    }
+   card.draggable=true
+   card.ondragstart=e=>{
+    dragged={key,state}
+    e.dataTransfer.effectAllowed='move'
+    e.dataTransfer.setData('text/plain',key)
+    card.classList.add('dragging')
+   }
+   card.ondragend=clearDrag
    if(conflicts.has(key)){
     const hits=conflicts.get(key), badge=document.createElement('small')
     const names=[...new Set(hits.map(h=>h.other.t.title+' ('+h.other.key.slice(0,8)+')'))]
@@ -303,14 +338,15 @@ function render(){
   main.append(lane)
  })
 }
-function edit(key,state=states[0]){
+function edit(key,state=states[0],moving=false){
+ if(main.inert)return
  id=key||crypto.randomUUID().replaceAll('-','')
  revision=revisions[id];before=tasks[id]||null
  form.reset()
  populateOwners(before?.owner)
  for(const key of ['title','owner','notes'])form.elements[key].value=before?.[key]||''
  form.elements.status.required=true
- form.elements.status.value=stage(before?.status||state)
+ form.elements.status.value=moving?state:stage(before?.status||state)
  for(const f of fields){
   const control=form.elements['extra_'+f.key]
   const value=before?.[f.key]||''
@@ -327,10 +363,16 @@ function edit(key,state=states[0]){
  }
  updateRequirements()
  heading.textContent=before?'Edit · '+id.slice(0,8):'New task'
- remove.hidden=!before
+ if(moving&&form.checkValidity())return save({...before,status:state})
+ if(moving)heading.textContent='Move to '+state+' · Complete required fields'
+ remove.hidden=moving||!before
  modal.showModal()
+ if(moving)form.querySelector(':invalid')?.focus()
 }
 async function save(after){
+ if(main.inert)return
+ main.inert=true
+ main.setAttribute('aria-busy','true')
  const buttons=form.querySelectorAll('button')
  buttons.forEach(b=>b.disabled=true)
  try{
@@ -340,7 +382,7 @@ async function save(after){
   }
   await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after,schemaSha})
   modal.close();query.value='';await load()
- }catch(e){alert(e.message)}finally{buttons.forEach(b=>b.disabled=false)}
+ }catch(e){alert(e.message)}finally{buttons.forEach(b=>b.disabled=false);main.inert=false;main.removeAttribute("aria-busy")}
 }
 form.onsubmit=e=>{e.preventDefault();updateRequirements();if(form.reportValidity())save(values())}
 remove.onclick=()=>{if(confirm('Delete this task from main?'))save(null)}
