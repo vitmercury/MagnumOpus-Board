@@ -205,7 +205,7 @@ function configure(schema,sha){
  if(!Array.isArray(stages)||!stages.length||!stages.every(v=>typeof v==='string'&&v.trim())||
     new Set(stages).size!==stages.length||!map||Object.entries(map).some(([k,v])=>stages.includes(k)||!stages.includes(v))||
     !Array.isArray(spec))throw Error('Check board.json workflow')
- const reserved=new Set(['title','notes','status','owner','prototype','constructor'])
+ const reserved=new Set(['title','notes','status','owner','after','prototype','constructor'])
  const controls=[]
  for(const f of spec){
   if(!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(f.key)||reserved.has(f.key)||!f.label||
@@ -232,6 +232,8 @@ function configure(schema,sha){
 }
 function values(){
  const result={...before}
+ if(pending.size)result.after=[...pending].join(' ')
+ else delete result.after
  for(const [key,value] of new FormData(form)){
   if(key.startsWith('extra_')){
    const field=key.slice(6)
@@ -255,6 +257,74 @@ function populateOwners(current){
  }
 }
 
+// B.after is the only stored copy of A → B. Always derive Before from the full board.
+const prerequisites=t=>t?.after?.trim().split(/\s+/).filter(Boolean)||[]
+const successors=key=>Object.keys(tasks).filter(k=>prerequisites(tasks[k]).includes(key))
+const taskName=k=>tasks[k]?tasks[k].title+' · '+stage(tasks[k].status)+' · '+k.slice(0,8):'Missing · '+k
+const relations=document.querySelector('#relations')
+let pending, initial
+function orderButton(label,action){
+ const button=document.createElement('button')
+ button.type='button'
+ button.textContent=label
+ button.onclick=action
+ return button
+}
+function follow(key,add=false){
+ if(JSON.stringify(values())!==initial&&!confirm('Discard unsaved edits and open '+taskName(key)+'?'))return
+ const source=id
+ edit(key)
+ if(add){
+  pending.add(source)
+  renderOrder()
+ }
+}
+function renderOrder(){
+ relations.replaceChildren()
+ for(const direction of ['After','Before']){
+  const incoming=direction==='After'
+  const links=incoming?[...pending]:successors(id)
+  const title=document.createElement('strong')
+  title.textContent=direction
+  relations.append(title)
+  for(const key of links){
+   const row=document.createElement('div')
+   row.className='orderRow'
+   const open=orderButton(taskName(key),()=>follow(key))
+   open.disabled=!tasks[key]
+   row.append(open)
+   if(incoming)row.append(orderButton('Remove',()=>{pending.delete(key);renderOrder()}))
+   relations.append(row)
+  }
+  if(!incoming&&!before){
+   const hint=document.createElement('p')
+   hint.textContent='Save this task first to add successors.'
+   relations.append(hint)
+   continue
+  }
+  const row=document.createElement('div'),select=document.createElement('select')
+  row.className='orderRow'
+  select.setAttribute('aria-label',direction)
+  select.add(new Option('Choose a task…',''))
+  for(const key of Object.keys(tasks)){
+   if(key!==id&&!links.includes(key))select.add(new Option(taskName(key),key))
+  }
+  const add=orderButton(incoming?'Add':'Open & link',()=>{
+   if(!incoming)return follow(select.value,true)
+   pending.add(select.value)
+   renderOrder()
+  })
+  add.disabled=true
+  select.onchange=()=>{add.disabled=!select.value}
+  row.append(select,add)
+  relations.append(row)
+ }
+ if(before){
+  const help=document.createElement('p')
+  help.textContent='Before opens the later task. Save there to confirm or remove the link.'
+  relations.append(help)
+ }
+}
 let tasks={}, id, before, revision
 let dragged=null
 function clearDrag(){
@@ -312,6 +382,14 @@ function render(){
     notes.textContent=t.notes.trim()
     card.append(notes)
    }
+   const after=prerequisites(t), next=successors(key)
+   if(after.length||next.length){
+    const detail=document.createElement('small')
+    detail.className='orderInfo'
+    detail.textContent=[after.length?'After '+after.map(k=>tasks[k]?.title||k).join(', '):'',
+      next.length?'Before '+next.map(k=>tasks[k].title).join(', '):''].filter(Boolean).join(' · ')
+    card.append(detail)
+   }
    card.draggable=true
    card.ondragstart=e=>{
     dragged={key,state}
@@ -342,6 +420,7 @@ function edit(key,state=states[0],moving=false){
  if(main.inert)return
  id=key||crypto.randomUUID().replaceAll('-','')
  revision=revisions[id];before=tasks[id]||null
+ pending=new Set(prerequisites(before))
  form.reset()
  populateOwners(before?.owner)
  for(const key of ['title','owner','notes'])form.elements[key].value=before?.[key]||''
@@ -362,35 +441,57 @@ function edit(key,state=states[0],moving=false){
   }
  }
  updateRequirements()
+ renderOrder()
+ initial=JSON.stringify(values())
  heading.textContent=before?'Edit · '+id.slice(0,8):'New task'
  if(moving&&form.checkValidity())return save({...before,status:state})
  if(moving)heading.textContent='Move to '+state+' · Complete required fields'
  remove.hidden=moving||!before
- modal.showModal()
+ if(!modal.open)modal.showModal()
+ modal.scrollTop=0
  if(moving)form.querySelector(':invalid')?.focus()
 }
 async function save(after){
  if(main.inert)return
+ const old=prerequisites(before), next=prerequisites(after)
+ const dependencies=Object.fromEntries([...old,...next].map(k=>[k,revisions[k]]))
+ let breakLinks=[]
+ if(after&&stage(after.status)==='InProgress'&&stage(before?.status)!=='InProgress'){
+  const unfinished=k=>stage(tasks[k]?.status)!==states.at(-1)
+  const blockers=[...new Set([...old,...next])].filter(unfinished)
+  if(blockers.length){
+   const message='Blocked by:\n'+blockers.map(taskName).join('\n')+
+    '\n\nBreak these unfinished links and start “'+after.title+'”?'
+   if(!confirm(message))return
+   breakLinks=old.filter(unfinished).sort()
+   const keep=next.filter(k=>!unfinished(k))
+   if(keep.length)after.after=keep.join(' ')
+   else delete after.after
+  }
+ }
  main.inert=true
  main.setAttribute('aria-busy','true')
- const buttons=form.querySelectorAll('button')
- buttons.forEach(b=>b.disabled=true)
+ form.inert=true
  try{
   if(legacy&&after){
    if(after.status==='Integration') throw Error('Update the Worker to use Integration.')
    after.status={Todo:'Backlog',Queue:'Ready',InProgress:'In progress'}[after.status]||after.status
   }
-  await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after,schemaSha})
+  await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after,schemaSha,dependencies,breakLinks})
   modal.close();query.value='';await load()
- }catch(e){alert(e.message)}finally{buttons.forEach(b=>b.disabled=false);main.inert=false;main.removeAttribute("aria-busy")}
+ }catch(e){alert(e.message)}finally{form.inert=false;main.inert=false;main.removeAttribute("aria-busy")}
 }
 form.onsubmit=e=>{e.preventDefault();updateRequirements();if(form.reportValidity())save(values())}
 remove.onclick=()=>{if(confirm('Delete this task from main?'))save(null)}
 query.oninput=render
 async function boot(){
  try {
-  const client=await call('config')
-  if(typeof client!=='string'||!client.trim()) throw Error()
+  const service=await call('config',{features:true})
+  if(service?.taskOrder!==1){
+   summary.textContent='Task order requires the updated board service. Reload after deployment.'
+   return
+  }
+  if(typeof service.clientId!=='string'||!service.clientId.trim()) throw Error()
   login.disabled=false
   await start()
  }catch{
