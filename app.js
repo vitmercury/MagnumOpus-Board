@@ -1,12 +1,28 @@
 const $=s=>document.querySelector(s)
 const summary=$('#summary'), query=$('#query'), remove=$('#remove'), heading=$('#heading')
 const login=$('#login'), tools=$('#tools')
+const sessionKey='MagnumOpus-Board.session'
 let session='', revisions={}
+function clearSession(){
+ session=''
+ sessionStorage.removeItem(sessionKey)
+ login.hidden=false
+ tools.hidden=true
+ query.hidden=true
+ main.replaceChildren()
+ tasks={}
+ revisions={}
+ summary.textContent='Session expired. Sign in again.'
+}
 async function call(action,params={}){
  const response=await fetch(endpoint,{method:'POST',credentials:'omit',
   headers:{'Content-Type':'application/json',Authorization:'Bearer '+session},
   body:JSON.stringify({action,...params})})
  const result=await response.json()
+ if(response.status===401&&session){
+  clearSession()
+  throw Error('Session expired. Copy any unsaved edits and sign in again.')
+ }
  if(!response.ok) throw Error(result)
  return result
 }
@@ -25,12 +41,17 @@ login.onclick=async()=>{
 async function start(){
  const params=new URLSearchParams(location.search)
  history.replaceState(null,'',location.pathname)
- if(!params.has('code')) return
+ if(!params.has('code')){
+  session=sessionStorage.getItem(sessionKey)||''
+  if(session)await load()
+  return
+ }
  try{
   const pending=JSON.parse(sessionStorage.getItem('board.login'))
   sessionStorage.removeItem('board.login')
   if(!pending||pending.state!==params.get('state')) throw Error('Login expired. Try again.')
   session=await call('login',{code:params.get('code'),verifier:pending.verifier})
+  sessionStorage.setItem(sessionKey,session)
   await load()
  }catch(e){summary.textContent=e.message}
 }
@@ -58,6 +79,7 @@ async function load(){
    users=await call('users')
    legacy=false
   }catch(e){
+   if(!session)throw e
    legacy=e.message==='Invalid ID'
    users=[...new Set(Object.values(next).map(t=>t.owner).filter(Boolean))]
    rosterNotice=legacy?' · Worker update needed for Integration and full owner list':' · Collaborators unavailable. Showing existing owners.'
@@ -70,7 +92,10 @@ async function load(){
  finally{$('#reload').disabled=false}
 }
 $('#reload').onclick=load
-$('#logout').onclick=()=>location.reload()
+$('#logout').onclick=()=>{
+ clearSession()
+ location.reload()
+}
 $('#new').onclick=()=>edit()
 $('#cancel').onclick=()=>modal.close()
 const modal=document.querySelector('dialog'), form=document.querySelector('form'), main=document.querySelector('main')
@@ -495,8 +520,8 @@ async function boot(){
    return
   }
   if(typeof service.clientId!=='string'||!service.clientId.trim()) throw Error()
-  login.disabled=false
   await start()
+  login.disabled=false
  }catch{
   summary.textContent='Sign-in service unavailable. Reload after setup.'
  }
