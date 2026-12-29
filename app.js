@@ -262,67 +262,68 @@ const prerequisites=t=>t?.after?.trim().split(/\s+/).filter(Boolean)||[]
 const successors=key=>Object.keys(tasks).filter(k=>prerequisites(tasks[k]).includes(key))
 const taskName=k=>tasks[k]?tasks[k].title+' · '+stage(tasks[k].status)+' · '+k.slice(0,8):'Missing · '+k
 const relations=document.querySelector('#relations')
-let pending, initial
-function orderButton(label,action){
- const button=document.createElement('button')
- button.type='button'
- button.textContent=label
- button.onclick=action
- return button
-}
-function follow(key,add=false){
- if(JSON.stringify(values())!==initial&&!confirm('Discard unsaved edits and open '+taskName(key)+'?'))return
- const source=id
- edit(key)
- if(add){
-  pending.add(source)
-  renderOrder()
+let pending, following, initial
+function successorChanges(){
+ const changes={}
+ const original=new Set(successors(id))
+ for(const key of new Set([...original,...following])){
+  if(original.has(key)!==following.has(key))changes[key]=following.has(key)
  }
+ return changes
+}
+function follow(key){
+ const dirty=JSON.stringify(values())!==initial||Object.keys(successorChanges()).length
+ if(dirty&&!confirm('Discard unsaved edits and open '+taskName(key)+'?'))return
+ edit(key)
 }
 function renderOrder(){
  relations.replaceChildren()
- for(const direction of ['After','Before']){
-  const incoming=direction==='After'
-  const links=incoming?[...pending]:successors(id)
-  const title=document.createElement('strong')
-  title.textContent=direction
-  relations.append(title)
-  for(const key of links){
-   const row=document.createElement('div')
-   row.className='orderRow'
-   const open=orderButton(taskName(key),()=>follow(key))
-   open.disabled=!tasks[key]
-   row.append(open)
-   if(incoming)row.append(orderButton('Remove',()=>{pending.delete(key);renderOrder()}))
-   relations.append(row)
+ const keys=Object.keys(tasks).filter(key=>key!==id)
+ keys.sort((a,b)=>tasks[a].title.localeCompare(tasks[b].title))
+ for(const [direction,selected] of [['After',pending],['Before',following]]){
+  const picker=document.createElement('details'), summary=document.createElement('summary')
+  const search=document.createElement('input'), list=document.createElement('div')
+  const links=document.createElement('div')
+  picker.className='orderPicker'
+  list.className='orderOptions'
+  search.type='search'
+  search.placeholder='Find tasks by title or ID'
+  search.setAttribute('aria-label','Search '+direction)
+  function refresh(){
+   summary.textContent=direction+' · '+selected.size+' selected'
+   links.replaceChildren()
+   for(const key of selected){
+    const row=document.createElement('div'), open=document.createElement('button')
+    row.className='orderRow'
+    open.type='button'
+    open.textContent=taskName(key)
+    open.disabled=!tasks[key]
+    open.onclick=()=>follow(key)
+    row.append(open)
+    links.append(row)
+   }
   }
-  if(!incoming&&!before){
-   const hint=document.createElement('p')
-   hint.textContent='Save this task first to add successors.'
-   relations.append(hint)
-   continue
+  for(const key of keys){
+   const label=document.createElement('label'), box=document.createElement('input')
+   box.type='checkbox'
+   box.value=key
+   box.checked=selected.has(key)
+   box.onchange=()=>{
+    if(box.checked)selected.add(key)
+    else selected.delete(key)
+    refresh()
+   }
+   label.append(box,taskName(key))
+   label.dataset.match=(tasks[key].title+' '+key).toLowerCase()
+   list.append(label)
   }
-  const row=document.createElement('div'),select=document.createElement('select')
-  row.className='orderRow'
-  select.setAttribute('aria-label',direction)
-  select.add(new Option('Choose a task…',''))
-  for(const key of Object.keys(tasks)){
-   if(key!==id&&!links.includes(key))select.add(new Option(taskName(key),key))
+  search.oninput=()=>{
+   for(const label of list.children)label.hidden=!label.dataset.match.includes(search.value.trim().toLowerCase())
   }
-  const add=orderButton(incoming?'Add':'Open & link',()=>{
-   if(!incoming)return follow(select.value,true)
-   pending.add(select.value)
-   renderOrder()
-  })
-  add.disabled=true
-  select.onchange=()=>{add.disabled=!select.value}
-  row.append(select,add)
-  relations.append(row)
- }
- if(before){
-  const help=document.createElement('p')
-  help.textContent='Before opens the later task. Save there to confirm or remove the link.'
-  relations.append(help)
+  search.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()}
+  picker.append(summary,search,list)
+  relations.append(picker,links)
+  refresh()
  }
 }
 let tasks={}, id, before, revision
@@ -421,6 +422,7 @@ function edit(key,state=states[0],moving=false){
  id=key||crypto.randomUUID().replaceAll('-','')
  revision=revisions[id];before=tasks[id]||null
  pending=new Set(prerequisites(before))
+ following=new Set(successors(id))
  form.reset()
  populateOwners(before?.owner)
  for(const key of ['title','owner','notes'])form.elements[key].value=before?.[key]||''
@@ -454,7 +456,8 @@ function edit(key,state=states[0],moving=false){
 async function save(after){
  if(main.inert)return
  const old=prerequisites(before), next=prerequisites(after)
- const dependencies=Object.fromEntries([...old,...next].map(k=>[k,revisions[k]]))
+ const successorsChanged=after?successorChanges():{}
+ const dependencies=Object.fromEntries([...old,...next,...Object.keys(successorsChanged)].map(k=>[k,revisions[k]]))
  let breakLinks=[]
  if(after&&stage(after.status)==='InProgress'&&stage(before?.status)!=='InProgress'){
   const unfinished=k=>stage(tasks[k]?.status)!==states.at(-1)
@@ -477,7 +480,7 @@ async function save(after){
    if(after.status==='Integration') throw Error('Update the Worker to use Integration.')
    after.status={Todo:'Backlog',Queue:'Ready',InProgress:'In progress'}[after.status]||after.status
   }
-  await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after,schemaSha,dependencies,breakLinks})
+  await call(!after?'delete':before?'update':'create',{id,sha:revision,task:after,schemaSha,dependencies,breakLinks,successorsChanged})
   modal.close();query.value='';await load()
  }catch(e){alert(e.message)}finally{form.inert=false;main.inert=false;main.removeAttribute("aria-busy")}
 }
@@ -487,7 +490,7 @@ query.oninput=render
 async function boot(){
  try {
   const service=await call('config',{features:true})
-  if(service?.taskOrder!==1){
+  if(service?.taskOrder!==1||!service.multiSelect){
    summary.textContent='Task order requires the updated board service. Reload after deployment.'
    return
   }

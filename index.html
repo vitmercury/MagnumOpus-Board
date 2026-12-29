@@ -38,12 +38,16 @@ section.dropTarget{outline:2px solid var(--dot);outline-offset:-2px;background:#
 .cardNotes{white-space:pre-line;line-height:1.45;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
 main[aria-busy=true]{opacity:.7;cursor:progress}
 .order{border:1px solid #dfe3ed;border-radius:12px;padding:12px;min-width:0;margin:0 0 16px}
-.order p{margin:0 0 10px;color:#576580;font-size:13px}
+.orderPicker{margin:10px 0}
+.orderPicker summary{cursor:pointer;font-weight:600;color:#4944c7;padding:6px 0}
+.orderPicker input[type=search]{width:100%;margin:4px 0}
+.orderOptions{max-height:200px;overflow:auto;overscroll-behavior:contain}
+.orderOptions label{display:flex;align-items:start;gap:8px;padding:7px;margin:0;cursor:pointer;overflow-wrap:anywhere}
+.orderOptions label:has(:checked){background:#eeedff}
+.orderOptions input{flex:none;accent-color:#4944c7;width:16px;height:16px}
 .orderRow{display:flex;align-items:center;gap:6px;margin:6px 0}
 .orderRow button{padding:7px 10px;color:#4944c7}
 .orderRow button:first-child{flex:1;text-align:left;overflow-wrap:anywhere}
-.orderRow select{min-width:0}
-.order strong{font-size:14px}
 .orderInfo{color:#4944c7;overflow-wrap:anywhere}
 </style>
 <header><h1>Task board</h1><button id="login" disabled class="primary">Sign in with GitHub</button>
@@ -64,4 +68,4 @@ main[aria-busy=true]{opacity:.7;cursor:progress}
 <label>Notes<textarea rows="5" name="notes"></textarea></label>
 <footer><button type="button" id="remove">Delete</button><button type="button" id="cancel">Cancel</button><button class="primary">Save</button></footer>
 </form></dialog>
-<script src="config.js"></script><script src="app.js?v=order-1"></script></html>
+<script src="config.js"></script><script src="app.js?v=order-2"></script></html>
